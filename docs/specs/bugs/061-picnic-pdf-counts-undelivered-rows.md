@@ -7,7 +7,7 @@
 | **Domain** | Drilldown |
 | **Blocked By** | None |
 | **Severity** | Medium |
-| **Status** | Draft |
+| **Status** | Ready |
 
 ## Description
 A real Picnic PDF (5 pages, text layer present) was pushed through `test/tool/receipt_pdf_dump_test.dart` on 2026-09-08. The
@@ -43,30 +43,81 @@ below it belongs to the invoice, not to the basket:
    it costs 3,90 € and carries the sub-line `Ersatz und Geld zurück`. The same article also appears as a real position earlier
    (`Gut&Günstig Orangenlimonade 6 x 1,5L`, also 3,90 €), so the document lists it twice — once bought, once refunded.
 
-**The arithmetic, and what it leaves open.** Reported: `sum 12910`, `printed total 12091`, `credits 39`,
+**The arithmetic, resolved 2026-10-06.** Reported: `sum 12910`, `printed total 12091`, `credits 39`,
 `expected position sum 12130`, `MISMATCH by 780`. `Eingereichtes Pfand 0,39` is read correctly as the credit (043's rule
-working). Dropping both rows above gives `12910 − 489 − 390 = 12031`, which is **0,99 € under** the expected 121,30 €.
-Dropping only the undelivered row leaves 3,90 € over. So the two obvious defects do not add up to the 7,80 € on their own,
-and the residue is **not** to be guessed:
+working), and the charged deposit of 4,89 € is not a defect at all — see the decision below.
 
-- the first task of this ticket is a row-by-row reconciliation of the 39 candidates against the dump, which decides whether a
-  real 0,99 € article is missing, read twice, or whether the deposit belongs into the sum after all
-- `Zwischensumme 128,79 − Gesamtbetrag 120,91 = 7,88 €`, which is close to the 7,80 € mismatch but not equal to it. That gap
-  is a lead, not an explanation
+The 7,80 € is **two unrelated 3,90 €**, and only one of them is a parser defect:
 
-## Open question, to be settled during refinement
-**Is a charged deposit a position or not?** The user pays the 4,89 €, and `Gesamtbetrag` appears to include it, so simply
-dropping the row may be wrong — it would make the positions fall short of the booking and grow the Restposten (019) by the
-deposit. The alternative is one deposit position labelled from the document. `decisions.md` (2026-08-21) settles the opposite
-direction only: `Eingereichtes Pfand` is a **credit**, subtracted from the expected sum, never a position.
+| Amount | What it is |
+|--------|-----------|
+| 3,90 € | The `Hoppla` row counted as a position — the one spurious row |
+| 3,90 € | `Gesamtbetrag` understating the debit, because the refund left the invoice but not the payment |
+
+```
+129,10  parser sum
+−  3,90  the Hoppla / Ersatz und Geld zurück row
+= 125,20  positions
+
+120,91  printed Gesamtbetrag
++  3,90  the undelivered article, which the debit did include
+= 124,81  the actual PayPal debit — the booking
++  0,39  Eingereichtes Pfand credit
+= 125,20  expected
+```
+
+**Why the debit is higher than the printed total.** Picnic charges the full order, then refunds an undelivered article as a
+*separate* credit transaction on the same day — confirmed against the account for this order. The invoice prints the net
+`Gesamtbetrag`, so for any order containing a `Hoppla` block the printed total is **lower than the booking it attaches to**.
+The undelivered article therefore has to stay a position: the money left the account, and it comes back as its own
+transaction, not as a correction of this one.
+
+`Zwischensumme 128,79` does not reconcile against either figure and stays a lead for 062's per-section subtotals — it is
+explicitly not a checksum.
+
+## The charged deposit is a position — settled 2026-10-06
+**A charged deposit is an article.** The money moves in both directions: an expense when the goods are bought, an income when
+the containers are handed back. The document shows that symmetry directly — `Tüten 0,39` is charged on page 4, and
+`Eingereichtes Pfand 0,39` is credited below at `top 794`.
+
+This does not disturb `decisions.md` (2026-08-21): `Eingereichtes Pfand` stays a **credit**, subtracted from the expected sum
+and never a position (043, pinned by the regression test in the ACs below). The settled rule covers the *charged* direction
+only, which that decision never addressed.
+
+Note that the terminator does not reach this block: `Pfand` / `Flaschen` / `Tüten` sit at `top 507–554`, **above**
+`Zwischensumme` at `617`, so they are inside the item-list region and need this decision rather than a geometry rule.
+
+**Granularity: the printed summary row.** The deposit is kept as the single `Pfand 4,89` row the parser already reads, not
+split into `Flaschen 4,50` + `Tüten 0,39`. No sub-row parsing is added — the fix in this block is a reclassification, not new
+geometry. The consequence is accepted deliberately: a later `Eingereichtes Pfand` credit cannot be matched against the
+container it came back from, because the charged side is one lump.
+
+## The checksum is no longer the printed total — settled 2026-10-06
+033 validates a parsed PDF against the printed total. That holds only for an invoice whose total equals the payment, which a
+`Hoppla` invoice is not. The expected sum becomes:
+
+```
+expected = Gesamtbetrag + Σ(undelivered rows) + Σ(credits)
+```
+
+Document-internal, so the parser still needs nothing but the PDF, and it reuses the `Hoppla` detection the row fix requires
+anyway. The alternative — validating against the booking amount — was rejected because it would hand the parser a transaction
+it never sees today.
+
+This is a deliberate deviation from 033 and gets its own ADR, not a quiet edit of the parser.
 
 ## Acceptance Criteria
 - [ ] `Zwischensumme` terminates the item list: no row printed below it becomes a position
 - [ ] The `Hoppla …` block and its `Ersatz und Geld zurück` row are out of the positions, and their article is still present
-      **once** — as the row that was actually bought
-- [ ] `Pfand` / `Flaschen` / `Tüten` do not become article positions; whatever the refinement decides about the charged
-      deposit is implemented deliberately and written into this ticket
-- [ ] The 39 candidates are reconciled row by row against the dump, and the 0,99 € residue is explained rather than absorbed
+      **once** — the earlier row, which the debit paid for
+- [ ] The expected sum is `Gesamtbetrag + undelivered + credits`, so this invoice validates at 125,20 € instead of warning.
+      An invoice **without** a `Hoppla` block keeps validating against `Gesamtbetrag` + credits exactly as 033 defined
+- [ ] An ADR records the checksum change against 033, with the 125,20 € arithmetic as its evidence
+- [ ] The charged deposit ends up as **exactly one** position of 4,89 €, from the printed `Pfand` row (page 4, `top 507`).
+      `Flaschen 4,50` and `Tüten 0,39` are its breakdown and must not add positions of their own — whether the parser reads
+      them today is what the row-by-row reconciliation below has to establish, and either way 4,89 € is counted once
+- [ ] The 39 candidates are reconciled row by row against the dump, and the positions sum to **125,20 €** — the `Hoppla` row
+      is the only one removed, nothing is absorbed into a rounding or a Restposten
 - [ ] `Eingereichtes Pfand` keeps working as a credit (043) — a regression test pins it
 - [ ] The rule is a **terminator plus geometry**, not a growing skip vocabulary: 055 showed a misspelled label defeats a word
       list, and `decisions.md` (2026-08-21) rejected vocabulary for page furniture on the PDF path
@@ -75,6 +126,10 @@ direction only: `Eingereichtes Pfand` is a **credit**, subtracted from the expec
 
 ## Out of Scope
 - Section splitting and per-section subtotals — that is 062
+- Linking the refund to the order. Picnic books the refund for an undelivered article as its **own** income transaction on the
+  same day, so the month shows a 3,90 € income with no visible relation to the 124,81 € expense. Nothing in the app ties the
+  two together, and matching them is Transaction-domain work closer to 032 than to a parser fix. Worth its own spec; not this
+  one
 - The OCR path: this document has a text layer, and its summary vocabulary (`Zwischensumme`, `Gesamtbetrag`) differs from the
   app-screenshot receipt of 055 (`Bestellung`, `Gespart`, `Betrag`, `Endsumme`). Whether the OCR skip list needs these words
   too is only worth asking once a photo of *this* layout exists

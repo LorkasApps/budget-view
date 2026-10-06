@@ -5,7 +5,7 @@
 | **Type** | TechDebt |
 | **Epic** | None |
 | **Domain** | Drilldown |
-| **Blocked By** | 034, 035, 033, 037 |
+| **Blocked By** | 034, 035, 033, 037, 060, 061, 062 |
 | **Severity** | Medium |
 | **Effort** | L |
 | **Status** | Draft |
