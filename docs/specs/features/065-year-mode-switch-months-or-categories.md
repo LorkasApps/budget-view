@@ -6,7 +6,7 @@
 | **Epic** | Analytics |
 | **Domain** | Analytics |
 | **Blocked By** | None |
-| **Status** | Ready |
+| **Status** | In Progress |
 
 ## Description
 Month mode answers "where did it go" through a direction switch: `Ausgaben` or `Einnahmen`, one category tree at a time.
@@ -79,9 +79,11 @@ another method on the existing report service, not a new query path — and insi
 direction and no second aggregation over bookings.
 
 **051 is not a blocker** (2026-10-02). Both the bold rule and the drilldown hang off "has children", never off a depth
-number, so the view needs no change when 051 later caps the tree at roots plus one level: a child that loses its own
-children simply stops being bold and stops being tappable. 065 therefore has to tolerate three-level data once — before
-051 a subtree row can itself be tappable — which is a fixture concern, not a design one.
+number, so the view needs no change whichever lands first: a child that loses its own children simply stops being bold and
+stops being tappable.
+
+**Update, 2026-10-02:** 051 landed first, so the subtree is flat by construction — a subtree row has no children and is
+therefore never bold and never tappable. The three-level fixture case the earlier note worried about does not arise.
 
 **The new switch takes the row the direction switch vacates** (2026-10-02). The filter area keeps its three rows in both
 modes: period + account chip, then `Monat`/`Jahr`, then a third row that holds `Ausgaben`/`Einnahmen` in month mode and
