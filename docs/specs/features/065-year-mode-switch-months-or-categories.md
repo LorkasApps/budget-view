@@ -91,27 +91,49 @@ modes: period + account chip, then `Monat`/`Jahr`, then a third row that holds `
 would then sit empty in year mode and the body would jump vertically on every mode switch; folding all of it into one
 four-segment control was rejected because `Jahr: Kategorien` does not fit a segment at 360 px.
 
+## Resolved during implementation
+**The breakdown switch takes the direction switch's slot, not a third row** (2026-10-06). The
+wording above describes three filter rows, but `_FilterBar` has two: a period row, then a `Wrap`
+holding account chip, `Monat`/`Jahr` and — in month mode — the direction switch. Restructuring into
+three literal rows would have contradicted this ticket's own "Month mode is not touched at all", so
+the breakdown button takes the last position in that `Wrap`, exactly where the direction button
+stands in month mode. The month-mode diff is zero, and what the ticket meant by a third row is what
+the `Wrap` wraps to anyway at 360 px.
+
+**The two directions are zipped in the service, not in the table** (2026-10-06, ADR 0156). The
+wording above puts the zip in the view, but `computeResultSeries` had already answered the same
+question the other way for the month series. Following that precedent keeps the netting, the
+cross-direction union and the sort order in domain tests instead of widget tests.
+
+**`Ohne Kategorie` is a row with `categoryUuid == null`** (2026-10-06). It has to sort in by
+magnitude, so it belongs in the sorted list rather than in a separate field as in
+`MonthlyCategoryReport`. `name` is `null` with it, and the label is built by the view — no German UI
+text in the domain.
+
+**`CategoryResultRow` carries no icon, colour or depth** (2026-10-06). The year breakdown is a table
+without a donut, so all three would have been written and never read.
+
 ## Acceptance Criteria
-- [ ] In year mode the third filter row offers `Monate` and `Kategorien`; `Monate` is the default and is today's
-      `YearResultView`
-- [ ] In month mode that row still offers `Ausgaben` and `Einnahmen`, unchanged
-- [ ] `Kategorien` lists one row per root category for the selected year with `Einnahmen`, `Ausgaben` and a signed
+- [x] In year mode the third filter row offers `Monate` and `Kategorien`; `Monate` is the default and is today's
+      `YearResultView` — the slot the direction switch vacates, see above
+- [x] In month mode that row still offers `Ausgaben` and `Einnahmen`, unchanged
+- [x] `Kategorien` lists one row per root category for the selected year with `Einnahmen`, `Ausgaben` and a signed
       `Ergebnis`, in the same three columns and with the same header row as the month table, the year as `leadingLabel`
-- [ ] A category's `Ergebnis` nets its income against its expenses, so a refund reduces the category's cost
-- [ ] Rows sort by the magnitude of `Ergebnis`, descending; `Ohne Kategorie` sorts in like any other row and keeps the
+- [x] A category's `Ergebnis` nets its income against its expenses, so a refund reduces the category's cost
+- [x] Rows sort by the magnitude of `Ergebnis`, descending; `Ohne Kategorie` sorts in like any other row and keeps the
       muted style
-- [ ] A category with children renders its name at `fontWeight: w600` and is tappable; one without renders normally and
+- [x] A category with children renders its name at `fontWeight: w600` and is tappable; one without renders normally and
       does not react to a tap
-- [ ] Tapping a row pushes the subtree with the same three columns, titled `2026 · <Name>`, with the parent's own amounts
+- [x] Tapping a row pushes the subtree with the same three columns, titled `2026 · <Name>`, with the parent's own amounts
       as a non-tappable first row `<Name> (direkt)`, so the subtree's `Ergebnis` sums to the tapped row's
-- [ ] No donut and no direction filter anywhere in year mode
-- [ ] A category's three figures equal the sum of what the twelve months contribute to that category
-- [ ] The account filter applies to both breakdowns; the period arrows keep stepping ±12 months in both
-- [ ] Switching `Monate` ↔ `Kategorien` keeps the selected year, and switching `Jahr` → `Monat` → `Jahr` keeps the
+- [x] No donut and no direction filter anywhere in year mode
+- [x] A category's three figures equal the sum of what the twelve months contribute to that category
+- [x] The account filter applies to both breakdowns; the period arrows keep stepping ±12 months in both
+- [x] Switching `Monate` ↔ `Kategorien` keeps the selected year, and switching `Jahr` → `Monat` → `Jahr` keeps the
       breakdown choice
-- [ ] An empty year shows zeros under `Monate` and the table's empty state under `Kategorien`
-- [ ] The figures come from one `computeSpan` call per direction; no second aggregation over bookings is written
-- [ ] `make check` green
+- [x] An empty year shows zeros under `Monate` and the table's empty state under `Kategorien`
+- [x] The figures come from one `computeSpan` call per direction; no second aggregation over bookings is written
+- [x] `make check` green
 
 ## Out of Scope
 - A free span other than one calendar year (`Letzte 12 Monate` and the like)

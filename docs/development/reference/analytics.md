@@ -1,7 +1,7 @@
 ---
 title: Analytics (Analytics domain)
-date: 2026-09-10
-description: Monthly category report: rollup service, donut + tree table, month/account/direction filters, subtree drilldown; linear-regression forecast on the same rollup; item price trends with search + chart UI
+date: 2026-10-06
+description: Monthly category report: rollup service, donut + tree table, month/account/direction filters, subtree drilldown; year mode broken down by month or by netted category; linear-regression forecast on the same rollup; item price trends with search + chart UI
 ---
 
 # Analytics (Analytics domain)
@@ -36,12 +36,21 @@ Income against expenses — the figure the direction filter can never show, sinc
 
 **`ResultSeries`** — `points` (oldest first) plus `incomeCents` / `expenseCents` / `netCents`, which **fold over the points**. A one-month series therefore answers with that month's own figures: month mode and year mode read the same three numbers through the same path and cannot disagree, and the year total is the sum of its rows by construction. `ResultSeries.empty` has no points and answers zero three times.
 
+## Year category model — `domain/year_category_report.dart`
+The same three figures as `ResultSeries`, keyed by category instead of by month. Both directions stand side by side here instead of being switched between, which is what lets a refund net against the expense it refunds — the figure neither directional tree can show on its own.
+
+**`CategoryResultRow`** — `categoryUuid`, `name`, `parentCategoryUuid`, `ownIncomeCents`, `ownExpenseCents`, `rollupIncomeCents`, `rollupExpenseCents`, plus `netCents` (rollup income − rollup expense) and `ownNetCents`. The four amounts are magnitudes as the directional reports carry them; the subtraction is the only place a sign is made, as in `MonthResult`. `categoryUuid` and `name` are **both `null`** for the units without a usable category — that row sorts in by magnitude rather than being pinned first as it is in month mode, and the `Ohne Kategorie` label belongs to the view. No icon, colour or depth: the year breakdown is a table without a donut (ADR 0156).
+
+**`YearCategoryReport`** — `rows`, flat and already sorted by `netCents.abs()` DESC. Helpers `childrenOf(String? parentUuid)`, `hasChildren(uuid)`, `rowFor(uuid)`, `isEmpty`. Flat for the same reason `MonthlyCategoryReport` is: the screen slices it per drilldown level. Keyed by `ResultFilter` with `month == null`, so no fourth filter class exists — a netted figure covers both directions, and that key already carries none.
+
 ## Service — `domain/monthly_category_report_service.dart`
 `MonthlyCategoryReportService(transactionRepo, lineItemRepo, categoryRepo, accountRepo)`.
 
 `Future<MonthlyCategoryReport> compute({required int year, required int month, String? accountUuid, required ReportDirection direction})` — now a thin wrapper: delegates to `computeSeries` with `windowMonths: 1` and returns its single point's report (`MonthlyCategoryReport.empty` if the series comes back empty).
 
 `Future<List<MonthlyReportPoint>> computeSeries({required DateTime anchorMonth, required int? windowMonths, String? accountUuid, required ReportDirection direction})` — the months `[anchor − (windowMonths − 1) … anchor]`, oldest first.
+
+The load itself sits in a private `_load`, shared with `computeSpan`: bookings, positions and the category tree for the whole span, plus the bookings bucketed per month. It answers `null` when nothing is in scope, which only an open window can report — a fixed one always has its months, empty or not. Everything in the list below is `_load`'s behaviour and therefore identical for both callers.
 
 - **Transfers excluded before rollup** — a transfer (booking with `kind == transfer`) is filtered out before anything else, so it appears in neither `Ausgaben` nor `Einnahmen`, and an uncategorized transfer does not land in the uncategorized row either. **Forecast inherits this exclusion** because it reads the same rollup.
 - Bookings, positions and the category tree each load **once** for the whole span; the per-month loop only re-aggregates.
@@ -63,6 +72,14 @@ Income against expenses — the figure the direction filter can never show, sinc
 - Runs `computeSeries` **once per direction** and zips the two by index; the figures are the very `totalCents` the table below them shows, so a result cannot contradict its own rows. Both windows are non-null, so the two series cover the same months in the same order.
 - Deliberately no second aggregation and no shared load: the price is one extra pass over bookings, positions and tree per recomputation, accepted for a local database with one user (ticket 052). `findByAccount` has no date bound anyway, so a per-month query is the cheaper lever if this ever matters (noted in 059).
 - Transfers, the counting unit and the direction rule are whatever `computeSeries` already does — this method adds arithmetic, not policy.
+
+`Future<MonthlyCategoryReport> computeSpan({required DateTime fromMonth, required DateTime toMonth, String? accountUuid, required ReportDirection direction})` — the whole span rolled up **once**, as a single report rather than twelve folded ones. Maps the span onto the anchor/window language and hands `_load`'s whole `inScope` list to the same `_reportFrom` the monthly loop uses, so the rollup arithmetic stays in one place.
+
+`Future<YearCategoryReport> computeCategoryResult({required DateTime fromMonth, required DateTime toMonth, String? accountUuid})` — `computeSpan` once per direction, unioned by category and netted (ADR 0156).
+
+- A category listed in only one direction gets `0` on the other side; the union keeps one row per `categoryUuid`.
+- The uncategorized remainder becomes one netted row with `categoryUuid == null`, appended before the sort so it takes its place by magnitude.
+- Sorted by `netCents.abs()` DESC, so the biggest earner and the biggest cost end up as neighbours.
 
 ## Forecast — `domain/forecast.dart`
 `minimumForecastMonths = 3` — fewer filled months than this and a line is not fit.
@@ -98,21 +115,29 @@ Copy helpers: `withCategory`, `withAccount`, `withDirection`, `withWindow`, `wit
 - `monthlyCategoryReportServiceProvider`, `forecastServiceProvider` (built on top of it).
 - `monthlyCategoryReportProvider` — `StreamProvider.family<MonthlyCategoryReport, MonthlyReportFilter>`.
 - `resultSeriesProvider` — `StreamProvider.family<ResultSeries, ResultFilter>`, one month or one calendar year. Separate from the report provider because its key must not carry a direction.
+- `yearCategoryReportProvider` — `StreamProvider.family<YearCategoryReport, ResultFilter>`, the netted category breakdown of `filter.year`. Shares the key type with `resultSeriesProvider` for the same reason: a netted figure covers both directions.
 - `forecastProvider` — `StreamProvider.family<ForecastResult, ForecastFilter>`.
 - Both emit an initial snapshot, then recompute on the shared private `_dataChanges(isar)` — a `StreamGroup.merge` of `watchLazy()` over `transactions`, `lineItems`, `categorys`, `accounts`. Mirrors `LocalBalanceService`.
 
 The file imports the four entity libraries because the Isar collection getters are extensions from their `.g.dart` parts.
 
 ## UI (`presentation/`)
-**`MonthlyCategoryReportScreen`** — owns the filter state (`MonthlyReportFilter` + a private `_ReportMode`). Period row (prev/next arrows + tap → `showDatePicker` opened in year mode), account chip (`Alle Konten` default), `SegmentedButton` Monat/Jahr, `SegmentedButton` Ausgaben/Einnahmen. Empty state: `Keine Transaktionen für <Monat>`.
+**`MonthlyCategoryReportScreen`** — owns the filter state (`MonthlyReportFilter` + a private `_ReportMode` + a private `_YearBreakdown`). Period row (prev/next arrows + tap → `showDatePicker` opened in year mode), account chip (`Alle Konten` default), `SegmentedButton` Monat/Jahr, and one slot that holds `SegmentedButton` Ausgaben/Einnahmen in month mode and Monate/Kategorien in year mode. Empty state: `Keine Transaktionen für <Monat>`, resp. the bare year under `Kategorien` — `_EmptyState` takes the span label, it does not format one.
 
 - **Month mode** (`_MonthBody`) — `ResultSummaryLine` above the donut, then the existing donut + table. The line renders for an empty month too (zeros): "nothing happened" and "balanced" are both 0, and the table keeps its own empty state. It reads `valueOrNull`, so a failure is reported once, by the report area below it.
-- **Year mode** (`_YearBody`) — `YearResultView` instead of donut and table; the period row steps ±12 months and shows a plain year label, and the **direction filter is hidden** (no table left for it to act on). Error text here is `Ergebnis nicht berechenbar: …` — nothing else on the surface would carry it.
-- The mode never touches `MonthlyReportFilter`, so the month survives a trip through year mode; year arrows are `shiftMonths(±12)`.
+- **Year mode, `Monate`** (`_YearBody`) — `YearResultView` instead of donut and table; the period row steps ±12 months and shows a plain year label, and the **direction filter is hidden**: the year nets both directions instead of switching between them. Error text here is `Ergebnis nicht berechenbar: …` — nothing else on the surface would carry it.
+- **Year mode, `Kategorien`** (`_YearCategoryBody`) — `YearCategoryView` over `yearCategoryReportProvider`, with the header figures taken from the series `Monate` already shows, so the two cuts cannot disagree on them. While that series is still loading it shows the spinner rather than the empty state, which would otherwise flash for a year that does have data. Error text is `Report nicht berechenbar: …`, as in month mode.
+- The mode never touches `MonthlyReportFilter`, so the month survives a trip through year mode; year arrows are `shiftMonths(±12)`. The breakdown choice outlives that trip too — `Jahr → Monat → Jahr` returns to the cut it left.
 
 **`result_view.dart`** — `ResultSummaryLine({series, leadingLabel})`: `Einnahmen · Ausgaben · Ergebnis` as three right-aligned columns, label above amount. The result carries **its sign** (`formatCentsEurSigned`) plus `netResultColor` — `colorScheme.error` below zero, `Colors.green.shade700` above, default at zero, the same pair the booking list uses. `leadingLabel` adds a first column, which is what lets the line double as the header row of the year table.
 
 **`YearResultView({year, series, onMonthTap})`** — the summary line with the year as `leadingLabel`, then one row per month: German month name plus the same three columns, muted income/expenses and an emphasised net. Shared `_labelFlex` / `_figureFlex` keep header and rows aligned; every cell is `maxLines: 1` with ellipsis. A row taps back into month mode for that month (no chevron — the column widths carry no fourth trailing widget).
+
+**`YearCategoryView({year, series, report, onCategoryTap})`** — the year's summary line as the header, then one row per root category: name plus `Einnahmen`, `Ausgaben` and a signed `Ergebnis`. Lives in `result_view.dart` so it inherits the shared `_labelFlex` / `_figureFlex`, the `maxLines: 1` ellipsis and `netResultColor` rather than re-deciding them. A category with children renders its name at `fontWeight: w600` and is tappable; one without renders normally and `onTap` is `null`, so a childless row swallows no tap. The emphasis **is** the whole affordance — a chevron would shrink the label column, which is already the tight case at 360 px. `Ohne Kategorie` renders muted and is never tappable.
+
+**`YearCategorySubtreeView({year, parent, report})`** — the tapped category's children, same three columns. The header is a `ResultSummaryLine` over a one-point series built from the parent's **rollup** figures, so the subtree's `Ergebnis` equals the tapped row's by construction; the parent's **own** amounts render as a non-tappable first row `<Name> (direkt)`. Since ticket 051 capped the tree at two levels, every row here is a leaf — none is emphasised and none is tappable.
+
+**`YearCategorySubtreeScreen({filter, categoryUuid})`** — carries the `ResultFilter` it was pushed with, so both levels describe the same year. App-bar title `<Jahr> · <Name>`. No `Monate` / `Kategorien` choice of its own: it follows whatever pushed it.
 
 **`ReportLevelView`** — donut + table for one level, reused by both screens. Uncategorized renders as a muted first row labelled `Ohne Kategorie` and is **excluded** from the donut. Slice labels below 8 % are dropped (text would not fit the arc). A row is tappable only when the category has children.
 

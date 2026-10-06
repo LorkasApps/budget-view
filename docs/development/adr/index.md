@@ -171,3 +171,4 @@ acted on, because line numbers rot.
 | [0153](0153-drilldown-to-tagging-carries-primitives.md) | 2026-09-22 | `Drilldown → Tagging` carries primitives — `learnFromPosition` never sees a `LineItem` |
 | [0154](0154-only-an-unambiguous-rule-fills-a-row.md) | 2026-09-22 | Only an unambiguous article rule fills a row unattended; a tie fills nothing |
 | [0155](0155-two-category-levels-enforced-on-both-sides.md) | 2026-10-02 | The two-level category rule is enforced in the repository on both sides, and eligibility reads the stored `parentUuid` |
+| [0156](0156-year-category-zip-in-the-service.md) | 2026-10-06 | The year's netted category breakdown is zipped in the report service, not in the table |
