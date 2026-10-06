@@ -320,18 +320,32 @@ void main() {
       );
     }
 
-    final report = await year2026();
-    final months = await service.computeSeries(
-      anchorMonth: DateTime(2026, 12),
-      windowMonths: 12,
-      direction: ReportDirection.expenses,
-    );
-    final summed = months.fold(
-      0,
-      (sum, point) => sum + (point.report.rowFor(food.uuid)?.rollupCents ?? 0),
+    await booking(
+      accountUuid: giro.uuid,
+      amountCents: 5000,
+      categoryUuid: food.uuid,
+      bookingDate: DateTime(2026, 4, 14),
+      description: 'Rückzahlung',
     );
 
-    expect(summed, 90000);
-    expect(report.rowFor(food.uuid)!.rollupExpenseCents, summed);
+    Future<int> summedOver(ReportDirection direction) async {
+      final months = await service.computeSeries(
+        anchorMonth: DateTime(2026, 12),
+        windowMonths: 12,
+        direction: direction,
+      );
+      return months.fold<int>(
+        0,
+        (sum, point) => sum + (point.report.rowFor(food.uuid)?.rollupCents ?? 0),
+      );
+    }
+
+    final row = (await year2026()).rowFor(food.uuid)!;
+
+    expect(await summedOver(ReportDirection.expenses), 90000);
+    expect(await summedOver(ReportDirection.income), 5000);
+    expect(row.rollupExpenseCents, 90000);
+    expect(row.rollupIncomeCents, 5000);
+    expect(row.netCents, -85000);
   });
 }

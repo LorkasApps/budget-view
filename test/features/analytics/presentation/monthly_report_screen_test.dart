@@ -637,6 +637,7 @@ void main() {
   ) async {
     await pumpScreen(tester);
     await openCategories(tester);
+    expect(_inResultLine(find.text('${_now.year}')), findsOneWidget);
 
     await tester.tap(find.text('Monat'));
     await settle(tester);
@@ -647,17 +648,26 @@ void main() {
 
     expect(find.byType(YearCategoryView), findsOneWidget);
     expect(find.byType(YearResultView), findsNothing);
+    expect(_inResultLine(find.text('${_now.year}')), findsOneWidget);
   });
 
-  testWidgets('an empty year names the year in its empty state', (
+  testWidgets('an empty year is zeros under Monate, empty under Kategorien', (
     tester,
   ) async {
     await pumpScreen(tester);
-    await openCategories(tester);
-
+    await tester.tap(find.text('Jahr'));
+    await settle(tester);
     await tester.tap(find.byTooltip('Nächstes Jahr'));
     await settle(tester);
 
+    expect(find.byType(YearResultView), findsOneWidget);
+    expect(find.text('Januar'), findsOneWidget);
+    expect(_inResultLine(find.text(formatCentsEur(0))), findsWidgets);
+
+    await tester.tap(find.text('Kategorien'));
+    await settle(tester);
+
+    expect(find.byType(YearCategoryView), findsNothing);
     expect(
       find.text('Keine Transaktionen für ${_now.year + 1}'),
       findsOneWidget,
