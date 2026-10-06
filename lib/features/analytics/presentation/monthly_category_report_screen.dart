@@ -10,6 +10,7 @@ import '../domain/analytics_providers.dart';
 import '../domain/forecast.dart';
 import '../domain/monthly_category_report.dart';
 import '../domain/result_series.dart';
+import '../domain/year_category_report.dart';
 import 'account_filter_sheet.dart';
 import 'forecast_screen.dart';
 import 'result_view.dart';
@@ -17,6 +18,10 @@ import 'result_view.dart';
 /// Which span the screen describes. A mode of one surface rather than a second
 /// screen: one set of filters, and one load answers both (ticket 052).
 enum _ReportMode { month, year }
+
+/// Which axis year mode breaks down: when the money moved, or what it went on.
+/// Two cuts of one table rather than two screens (ticket 065).
+enum _YearBreakdown { months, categories }
 
 /// Month → category breakdown, donut on top and the same numbers as a table
 /// beneath, with the month's result above it. `Jahr` swaps the category table
@@ -33,6 +38,9 @@ class _MonthlyCategoryReportScreenState
     extends ConsumerState<MonthlyCategoryReportScreen> {
   MonthlyReportFilter _filter = MonthlyReportFilter.of(DateTime.now());
   _ReportMode _mode = _ReportMode.month;
+
+  /// Outlives a switch to month mode and back, like the month itself does.
+  _YearBreakdown _breakdown = _YearBreakdown.months;
 
   /// The month survives a trip through year mode, so switching back lands where
   /// it left. Direction is deliberately absent: a result covers both.
@@ -52,28 +60,50 @@ class _MonthlyCategoryReportScreenState
           _FilterBar(
             filter: _filter,
             mode: _mode,
+            breakdown: _breakdown,
             onChanged: (filter) => setState(() => _filter = filter),
             onModeChanged: (mode) => setState(() => _mode = mode),
+            onBreakdownChanged: (breakdown) =>
+                setState(() => _breakdown = breakdown),
           ),
           const Divider(height: 1),
-          Expanded(
-            child: _mode == _ReportMode.year
-                ? _YearBody(
-                    year: _filter.year,
-                    result: result,
-                    onMonthTap: _openMonth,
-                  )
-                : _MonthBody(filter: _filter, result: result),
-          ),
+          Expanded(child: _body(result)),
         ],
       ),
     );
+  }
+
+  Widget _body(AsyncValue<ResultSeries> result) {
+    if (_mode == _ReportMode.month) {
+      return _MonthBody(filter: _filter, result: result);
+    }
+    return switch (_breakdown) {
+      _YearBreakdown.months => _YearBody(
+        year: _filter.year,
+        result: result,
+        onMonthTap: _openMonth,
+      ),
+      _YearBreakdown.categories => _YearCategoryBody(
+        filter: _resultFilter,
+        result: result,
+        onCategoryTap: _openCategory,
+      ),
+    };
   }
 
   void _openMonth(MonthResult point) => setState(() {
     _filter = _filter.withMonth(point.monthStart);
     _mode = _ReportMode.month;
   });
+
+  void _openCategory(CategoryResultRow row) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => YearCategorySubtreeScreen(
+        filter: _resultFilter,
+        categoryUuid: row.categoryUuid!,
+      ),
+    ),
+  );
 }
 
 class _MonthBody extends ConsumerWidget {
@@ -98,7 +128,9 @@ class _MonthBody extends ConsumerWidget {
         Expanded(
           child: report.when(
             data: (data) => data.isEmpty
-                ? _EmptyState(filter: filter)
+                ? _EmptyState(
+                    scopeLabel: formatMonthYearDe(filter.year, filter.month),
+                  )
                 : ReportLevelView(
                     report: data,
                     filter: filter,
@@ -141,6 +173,48 @@ class _YearBody extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// The same year by category instead of by month. The header figures come from
+/// the series `Monate` already shows, so the two cuts cannot disagree on them.
+class _YearCategoryBody extends ConsumerWidget {
+  const _YearCategoryBody({
+    required this.filter,
+    required this.result,
+    required this.onCategoryTap,
+  });
+
+  final ResultFilter filter;
+  final AsyncValue<ResultSeries> result;
+  final ValueChanged<CategoryResultRow> onCategoryTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final report = ref.watch(yearCategoryReportProvider(filter));
+    final series = result.valueOrNull;
+    return report.when(
+      data: (data) {
+        if (series == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return data.isEmpty
+            ? _EmptyState(scopeLabel: '${filter.year}')
+            : YearCategoryView(
+                year: filter.year,
+                series: series,
+                report: data,
+                onCategoryTap: onCategoryTap,
+              );
+      },
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (error, _) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text('Report nicht berechenbar: $error'),
+        ),
+      ),
+    );
+  }
 }
 
 /// One level of the report: the donut plus the table below it. Reused verbatim
@@ -328,7 +402,9 @@ class CategorySubtreeReportScreen extends ConsumerWidget {
       ),
       body: report.when(
         data: (data) => data.rowFor(categoryUuid) == null
-            ? _EmptyState(filter: filter)
+            ? _EmptyState(
+                scopeLabel: formatMonthYearDe(filter.year, filter.month),
+              )
             : ReportLevelView(
                 report: data,
                 filter: filter,
@@ -341,18 +417,61 @@ class CategorySubtreeReportScreen extends ConsumerWidget {
   }
 }
 
+/// One category's children for the same year, in the same three columns. The
+/// filter it was pushed with is fixed here, so both levels describe one year.
+///
+/// No `Monate` / `Kategorien` choice of its own — it follows whatever pushed it.
+class YearCategorySubtreeScreen extends ConsumerWidget {
+  const YearCategorySubtreeScreen({
+    super.key,
+    required this.filter,
+    required this.categoryUuid,
+  });
+
+  final ResultFilter filter;
+  final String categoryUuid;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final report = ref.watch(yearCategoryReportProvider(filter));
+    final name = report.valueOrNull?.rowFor(categoryUuid)?.name;
+    return Scaffold(
+      appBar: AppBar(title: Text('${filter.year} · ${name ?? 'Kategorie'}')),
+      body: report.when(
+        data: (data) {
+          final parent = data.rowFor(categoryUuid);
+          return parent == null
+              ? _EmptyState(scopeLabel: '${filter.year}')
+              : YearCategorySubtreeView(
+                  year: filter.year,
+                  parent: parent,
+                  report: data,
+                );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, _) =>
+            Center(child: Text('Report nicht berechenbar: $error')),
+      ),
+    );
+  }
+}
+
 class _FilterBar extends ConsumerWidget {
   const _FilterBar({
     required this.filter,
     required this.mode,
+    required this.breakdown,
     required this.onChanged,
     required this.onModeChanged,
+    required this.onBreakdownChanged,
   });
 
   final MonthlyReportFilter filter;
   final _ReportMode mode;
+  final _YearBreakdown breakdown;
   final ValueChanged<MonthlyReportFilter> onChanged;
   final ValueChanged<_ReportMode> onModeChanged;
+  final ValueChanged<_YearBreakdown> onBreakdownChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -421,9 +540,10 @@ class _FilterBar extends ConsumerWidget {
                 onSelectionChanged: (selection) =>
                     onModeChanged(selection.first),
               ),
-              // Hidden in year mode: no table is left for the direction to act
-              // on, and a filter without effect is worse than none. It never
-              // reached the result figures in the first place.
+              // Hidden in year mode: no category table is left for the
+              // direction to act on, and the year's breakdown nets both
+              // directions instead of switching between them. It never reached
+              // the result figures in the first place.
               if (!isYear)
                 SegmentedButton<ReportDirection>(
                   segments: const [
@@ -439,6 +559,24 @@ class _FilterBar extends ConsumerWidget {
                   selected: {filter.direction},
                   onSelectionChanged: (selection) =>
                       onChanged(filter.withDirection(selection.first)),
+                ),
+              // Takes the slot the direction switch vacates, so neither mode
+              // gains a control row the other lacks.
+              if (isYear)
+                SegmentedButton<_YearBreakdown>(
+                  segments: const [
+                    ButtonSegment(
+                      value: _YearBreakdown.months,
+                      label: Text('Monate'),
+                    ),
+                    ButtonSegment(
+                      value: _YearBreakdown.categories,
+                      label: Text('Kategorien'),
+                    ),
+                  ],
+                  selected: {breakdown},
+                  onSelectionChanged: (selection) =>
+                      onBreakdownChanged(selection.first),
                 ),
             ],
           ),
@@ -461,16 +599,18 @@ class _FilterBar extends ConsumerWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.filter});
+  const _EmptyState({required this.scopeLabel});
 
-  final MonthlyReportFilter filter;
+  /// A month in month mode, a bare year in year mode — whichever span came up
+  /// empty.
+  final String scopeLabel;
 
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
       padding: const EdgeInsets.all(24),
       child: Text(
-        'Keine Transaktionen für ${formatMonthYearDe(filter.year, filter.month)}',
+        'Keine Transaktionen für $scopeLabel',
         textAlign: TextAlign.center,
       ),
     ),

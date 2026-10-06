@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/format/date_format.dart';
 import '../../../core/money/money.dart';
 import '../domain/result_series.dart';
+import '../domain/year_category_report.dart';
 
 /// Column weights shared by the summary line and the month rows below it — the
 /// two only read as a table while they use the same ones.
@@ -190,4 +191,171 @@ class _Amount extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
     ),
   );
+}
+
+/// The root categories of one year: the same three columns as
+/// [YearResultView], keyed by category instead of by month.
+///
+/// The two are cuts of one table rather than two screens, which is why they
+/// share the header line and the column weights.
+class YearCategoryView extends StatelessWidget {
+  const YearCategoryView({
+    super.key,
+    required this.year,
+    required this.series,
+    required this.report,
+    required this.onCategoryTap,
+  });
+
+  final int year;
+
+  /// The year's own three figures — the same ones `Monate` shows, so the two
+  /// breakdowns cannot disagree about their header.
+  final ResultSeries series;
+
+  final YearCategoryReport report;
+
+  /// Seeing an outlier in the year is the moment its subcategories are wanted.
+  /// Only reached for a row that has children.
+  final ValueChanged<CategoryResultRow> onCategoryTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final children = <Widget>[
+      ResultSummaryLine(series: series, leadingLabel: '$year'),
+      const Divider(height: 1),
+    ];
+    for (final row in report.childrenOf(null)) {
+      final uuid = row.categoryUuid;
+      final drillable = uuid != null && report.hasChildren(uuid);
+      children.add(
+        _CategoryRow(
+          label: row.name ?? 'Ohne Kategorie',
+          incomeCents: row.rollupIncomeCents,
+          expenseCents: row.rollupExpenseCents,
+          muted: uuid == null,
+          emphasised: drillable,
+          onTap: drillable ? () => onCategoryTap(row) : null,
+        ),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: children,
+    );
+  }
+}
+
+/// One category's children for the same year, under the figures of the row that
+/// was tapped.
+///
+/// Since ticket 051 capped the tree at two levels, every row here is a leaf —
+/// none is emphasised and none is tappable.
+class YearCategorySubtreeView extends StatelessWidget {
+  const YearCategorySubtreeView({
+    super.key,
+    required this.year,
+    required this.parent,
+    required this.report,
+  });
+
+  final int year;
+  final CategoryResultRow parent;
+  final YearCategoryReport report;
+
+  @override
+  Widget build(BuildContext context) {
+    // Only the three figures are read from this series, so the month the point
+    // claims never reaches the screen — it exists because that is how a span's
+    // figures travel.
+    final header = ResultSeries([
+      MonthResult(
+        year: year,
+        month: 12,
+        incomeCents: parent.rollupIncomeCents,
+        expenseCents: parent.rollupExpenseCents,
+      ),
+    ]);
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        ResultSummaryLine(series: header, leadingLabel: '$year'),
+        const Divider(height: 1),
+        // The parent's own amounts, so this row plus the ones below add up to
+        // the figure of the row that was tapped.
+        _CategoryRow(
+          label: '${parent.name!} (direkt)',
+          incomeCents: parent.ownIncomeCents,
+          expenseCents: parent.ownExpenseCents,
+        ),
+        for (final row in report.childrenOf(parent.categoryUuid))
+          _CategoryRow(
+            label: row.name!,
+            incomeCents: row.rollupIncomeCents,
+            expenseCents: row.rollupExpenseCents,
+          ),
+      ],
+    );
+  }
+}
+
+/// One category's row. [emphasised] is the whole affordance for "this one goes
+/// deeper": a chevron would shrink the label column, which is already the tight
+/// case at 360 px.
+class _CategoryRow extends StatelessWidget {
+  const _CategoryRow({
+    required this.label,
+    required this.incomeCents,
+    required this.expenseCents,
+    this.emphasised = false,
+    this.muted = false,
+    this.onTap,
+  });
+
+  final String label;
+  final int incomeCents;
+  final int expenseCents;
+  final bool emphasised;
+  final bool muted;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final figures = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final netCents = incomeCents - expenseCents;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Expanded(
+              flex: _labelFlex,
+              child: Text(
+                label,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: emphasised ? FontWeight.w600 : null,
+                  color: muted ? theme.colorScheme.onSurfaceVariant : null,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            _Amount(text: formatCentsEur(incomeCents), style: figures),
+            _Amount(text: formatCentsEur(expenseCents), style: figures),
+            _Amount(
+              text: formatCentsEurSigned(netCents),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: netResultColor(context, netCents),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
