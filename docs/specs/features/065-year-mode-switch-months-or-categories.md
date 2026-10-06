@@ -6,7 +6,7 @@
 | **Epic** | Analytics |
 | **Domain** | Analytics |
 | **Blocked By** | None |
-| **Status** | In Progress |
+| **Status** | Done |
 
 ## Description
 Month mode answers "where did it go" through a direction switch: `Ausgaben` or `Einnahmen`, one category tree at a time.
@@ -157,10 +157,13 @@ tests that need them rather than as a new fixture.
 Widget tests run at 1200 px; four columns on a 360 px phone are the tight case and a miss shows as `…`, not as an
 overflow error (same reason as 052).
 
-- [ ] `Report` tab → `Jahr` → `Kategorien`: the header row reads the year plus `Einnahmen`, `Ausgaben`, `Ergebnis`, and no
+- [x] `Report` tab → `Jahr` → `Kategorien`: the header row reads the year plus `Einnahmen`, `Ausgaben`, `Ergebnis`, and no
       category name and no amount is cut off with `…`
-- [ ] A category with children carries a visibly heavier name than one without
-- [ ] That row tapped: the subtree stands under the title `2026 · <Name>` with `<Name> (direkt)` as its first row
-- [ ] Back in the year table, `Monate` restores the twelve month rows and the selected year is still the same
-- [ ] A category whose `Ergebnis` is positive is green with a leading `+`, a negative one red with `-`, legible under
+- [x] A category with children carries a visibly heavier name than one without
+- [x] That row tapped: the subtree stands under the title `2026 · <Name>` with `<Name> (direkt)` as its first row
+- [x] Back in the year table, `Monate` restores the twelve month rows and the selected year is still the same
+- [x] A category whose `Ergebnis` is positive is green with a leading `+`, a negative one red with `-`, legible under
       `Einstellungen` → theme `Dunkel` as well as `Hell`
+
+Passed on 2026-10-06. Four columns held at 360 px without an ellipsis, so the decision to carry the
+drilldown affordance as font weight rather than a chevron needs no follow-up.
