@@ -7,6 +7,7 @@ import 'package:budget_view/features/analytics/domain/analytics_providers.dart';
 import 'package:budget_view/features/analytics/domain/monthly_category_report.dart';
 import 'package:budget_view/features/analytics/domain/forecast.dart';
 import 'package:budget_view/features/analytics/domain/result_series.dart';
+import 'package:budget_view/features/analytics/domain/year_category_report.dart';
 import 'package:budget_view/features/analytics/presentation/forecast_screen.dart';
 import 'package:budget_view/features/analytics/presentation/monthly_category_report_screen.dart';
 import 'package:budget_view/features/analytics/presentation/result_view.dart';
@@ -149,10 +150,87 @@ ResultSeries _resultFor(ResultFilter filter) {
   return ResultSeries([_point(filter.month!, year: filter.year)]);
 }
 
+CategoryResultRow _netRow({
+  required String? uuid,
+  required String? name,
+  String? parentCategoryUuid,
+  int ownIncome = 0,
+  int ownExpense = 0,
+  int rollupIncome = 0,
+  int rollupExpense = 0,
+}) => CategoryResultRow(
+  categoryUuid: uuid,
+  name: name,
+  parentCategoryUuid: parentCategoryUuid,
+  ownIncomeCents: ownIncome,
+  ownExpenseCents: ownExpense,
+  rollupIncomeCents: rollupIncome,
+  rollupExpenseCents: rollupExpense,
+);
+
+/// Already in the order the service hands over — by magnitude of the result,
+/// so `Gehalt` (+3.600) leads and `Ohne Kategorie` (−40) trails. `Getränke`
+/// sits under `Lebensmittel` and must not surface at top level.
+final _yearCategories = YearCategoryReport([
+  _netRow(
+    uuid: 'cat-salary',
+    name: 'Gehalt',
+    ownIncome: 360000,
+    rollupIncome: 360000,
+  ),
+  _netRow(
+    uuid: _rentUuid,
+    name: 'Miete',
+    ownExpense: 120000,
+    rollupExpense: 120000,
+  ),
+  _netRow(
+    uuid: _foodUuid,
+    name: 'Lebensmittel',
+    ownExpense: 10000,
+    rollupIncome: 5000,
+    rollupExpense: 90000,
+  ),
+  _netRow(
+    uuid: _drinksUuid,
+    name: 'Getränke',
+    parentCategoryUuid: _foodUuid,
+    ownIncome: 5000,
+    ownExpense: 80000,
+    rollupIncome: 5000,
+    rollupExpense: 80000,
+  ),
+  _netRow(
+    uuid: null,
+    name: null,
+    ownIncome: 500,
+    ownExpense: 4500,
+    rollupIncome: 500,
+    rollupExpense: 4500,
+  ),
+]);
+
+YearCategoryReport _yearCategoryFor(ResultFilter filter) =>
+    filter.year == _now.year ? _yearCategories : YearCategoryReport.empty;
+
 /// Only the summary line, so `Ausgaben` and `Einnahmen` cannot be confused with
 /// the direction filter's segments, which carry the same two words.
 Finder _inResultLine(Finder matching) =>
     find.descendant(of: find.byType(ResultSummaryLine), matching: matching);
+
+/// The pushed route does not remove the year table from the tree, and an
+/// amount can repeat across the two levels — so a drilldown assertion has to
+/// say which level it means.
+Finder _inSubtree(Finder matching) => find.descendant(
+  of: find.byType(YearCategorySubtreeView),
+  matching: matching,
+);
+
+FontWeight? _labelWeight(WidgetTester tester, String label) =>
+    tester.widget<Text>(find.text(label)).style?.fontWeight;
+
+double _rowTop(WidgetTester tester, String label) =>
+    tester.getTopLeft(find.text(label)).dy;
 
 void main() {
   Future<void> settle(WidgetTester tester) async {
@@ -175,6 +253,9 @@ void main() {
           ),
           resultSeriesProvider.overrideWith(
             (ref, filter) => Stream.value(_resultFor(filter)),
+          ),
+          yearCategoryReportProvider.overrideWith(
+            (ref, filter) => Stream.value(_yearCategoryFor(filter)),
           ),
           // Reached by long-pressing a row; the forecast itself is covered in
           // forecast_screen_test.dart, here only the hand-over matters.
@@ -455,5 +536,131 @@ void main() {
     expect(find.text(formatMonthYearDe(_now.year, 3)), findsOneWidget);
     expect(find.byType(YearResultView), findsNothing);
     expect(find.byType(SegmentedButton<ReportDirection>), findsOneWidget);
+  });
+
+  Future<void> openCategories(WidgetTester tester) async {
+    await tester.tap(find.text('Jahr'));
+    await settle(tester);
+    await tester.tap(find.text('Kategorien'));
+    await settle(tester);
+  }
+
+  testWidgets('the breakdown switch belongs to year mode only', (tester) async {
+    await pumpScreen(tester);
+
+    expect(find.byType(SegmentedButton<ReportDirection>), findsOneWidget);
+    expect(find.text('Monate'), findsNothing);
+    expect(find.text('Kategorien'), findsNothing);
+
+    await tester.tap(find.text('Jahr'));
+    await settle(tester);
+
+    expect(find.text('Monate'), findsOneWidget);
+    expect(find.text('Kategorien'), findsOneWidget);
+    expect(find.byType(SegmentedButton<ReportDirection>), findsNothing);
+  });
+
+  testWidgets('Kategorien keys the same columns by category', (tester) async {
+    await pumpScreen(tester);
+    await openCategories(tester);
+
+    expect(find.byType(YearCategoryView), findsOneWidget);
+    expect(find.byType(YearResultView), findsNothing);
+    expect(find.text('Januar'), findsNothing);
+    expect(find.text('Gehalt'), findsOneWidget);
+    expect(find.text('Miete'), findsOneWidget);
+    expect(find.text('Lebensmittel'), findsOneWidget);
+    expect(find.text('Ohne Kategorie'), findsOneWidget);
+    // A child belongs to its subtree, not to the root list.
+    expect(find.text('Getränke'), findsNothing);
+    // 900,00 € spent against a 50,00 € refund — the netted figure neither
+    // direction's tree can show on its own.
+    expect(find.text(formatCentsEurSigned(-85000)), findsOneWidget);
+    expect(find.text(formatCentsEurSigned(360000)), findsOneWidget);
+    // No donut: a netted row can be negative and a slice cannot be.
+    expect(find.byType(PieChart), findsNothing);
+  });
+
+  testWidgets('rows sort by magnitude, Ohne Kategorie among them', (
+    tester,
+  ) async {
+    await pumpScreen(tester);
+    await openCategories(tester);
+
+    expect(_rowTop(tester, 'Gehalt'), lessThan(_rowTop(tester, 'Miete')));
+    expect(_rowTop(tester, 'Miete'), lessThan(_rowTop(tester, 'Lebensmittel')));
+    expect(
+      _rowTop(tester, 'Lebensmittel'),
+      lessThan(_rowTop(tester, 'Ohne Kategorie')),
+    );
+  });
+
+  testWidgets('a category with children is heavier and drills down', (
+    tester,
+  ) async {
+    await pumpScreen(tester);
+    await openCategories(tester);
+
+    expect(_labelWeight(tester, 'Lebensmittel'), FontWeight.w600);
+    expect(_labelWeight(tester, 'Miete'), isNot(FontWeight.w600));
+
+    await tester.tap(find.text('Lebensmittel'));
+    await settle(tester);
+
+    expect(find.byType(YearCategorySubtreeView), findsOneWidget);
+    expect(find.text('${_now.year} · Lebensmittel'), findsOneWidget);
+    expect(_inSubtree(find.text('Lebensmittel (direkt)')), findsOneWidget);
+    expect(_inSubtree(find.text('Getränke')), findsOneWidget);
+    // 100,00 € directly plus 750,00 € below adds up to the 850,00 € the
+    // tapped row showed.
+    expect(_inSubtree(find.text(formatCentsEurSigned(-10000))), findsOneWidget);
+    expect(_inSubtree(find.text(formatCentsEurSigned(-75000))), findsOneWidget);
+    expect(
+      _inResultLine(find.text(formatCentsEurSigned(-85000))),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a leaf category swallows no tap', (tester) async {
+    await pumpScreen(tester);
+    await openCategories(tester);
+
+    await tester.tap(find.text('Miete'));
+    await settle(tester);
+
+    expect(find.byType(YearCategorySubtreeView), findsNothing);
+    expect(find.byType(YearCategoryView), findsOneWidget);
+  });
+
+  testWidgets('the breakdown survives a trip through month mode', (
+    tester,
+  ) async {
+    await pumpScreen(tester);
+    await openCategories(tester);
+
+    await tester.tap(find.text('Monat'));
+    await settle(tester);
+    expect(find.byType(YearCategoryView), findsNothing);
+
+    await tester.tap(find.text('Jahr'));
+    await settle(tester);
+
+    expect(find.byType(YearCategoryView), findsOneWidget);
+    expect(find.byType(YearResultView), findsNothing);
+  });
+
+  testWidgets('an empty year names the year in its empty state', (
+    tester,
+  ) async {
+    await pumpScreen(tester);
+    await openCategories(tester);
+
+    await tester.tap(find.byTooltip('Nächstes Jahr'));
+    await settle(tester);
+
+    expect(
+      find.text('Keine Transaktionen für ${_now.year + 1}'),
+      findsOneWidget,
+    );
   });
 }
