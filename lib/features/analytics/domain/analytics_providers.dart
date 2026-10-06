@@ -19,6 +19,7 @@ import 'item_price_trend_service.dart';
 import 'monthly_category_report.dart';
 import 'monthly_category_report_service.dart';
 import 'result_series.dart';
+import 'year_category_report.dart';
 
 final monthlyCategoryReportServiceProvider =
     Provider<MonthlyCategoryReportService>(
@@ -74,6 +75,29 @@ final resultSeriesProvider = StreamProvider.family<ResultSeries, ResultFilter>((
     yield await compute();
   }
 });
+
+/// The netted category breakdown of one calendar year. Keyed by [ResultFilter]
+/// like [resultSeriesProvider], and for the same reason: a netted figure covers
+/// both directions, so the report's direction must not be part of this key.
+final yearCategoryReportProvider =
+    StreamProvider.family<YearCategoryReport, ResultFilter>((
+      ref,
+      filter,
+    ) async* {
+      final isar = ref.watch(isarProvider);
+      final service = ref.watch(monthlyCategoryReportServiceProvider);
+
+      Future<YearCategoryReport> compute() => service.computeCategoryResult(
+        fromMonth: DateTime(filter.year, 1),
+        toMonth: DateTime(filter.year, 12),
+        accountUuid: filter.accountUuid,
+      );
+
+      yield await compute();
+      await for (final _ in _dataChanges(isar)) {
+        yield await compute();
+      }
+    });
 
 final forecastServiceProvider = Provider<ForecastService>(
   (ref) => ForecastService(ref.watch(monthlyCategoryReportServiceProvider)),

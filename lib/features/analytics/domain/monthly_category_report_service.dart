@@ -9,6 +9,7 @@ import '../../transaction/data/transaction.dart';
 import '../../transaction/domain/transaction_repository.dart';
 import 'monthly_category_report.dart';
 import 'result_series.dart';
+import 'year_category_report.dart';
 
 /// Aggregates bookings into the category tree, one month at a time.
 ///
@@ -61,6 +62,137 @@ class MonthlyCategoryReportService {
   }) async {
     assert(windowMonths == null || windowMonths > 0);
     final anchor = DateTime(anchorMonth.year, anchorMonth.month);
+    final span = await _load(
+      anchor: anchor,
+      windowMonths: windowMonths,
+      accountUuid: accountUuid,
+      direction: direction,
+    );
+    if (span == null) return const [];
+
+    final points = <MonthlyReportPoint>[];
+    var cursor = span.start;
+    while (!cursor.isAfter(anchor)) {
+      final monthBookings = span.byMonth[_monthKey(cursor.year, cursor.month)];
+      points.add(
+        MonthlyReportPoint(
+          year: cursor.year,
+          month: cursor.month,
+          report: monthBookings == null
+              ? MonthlyCategoryReport.empty
+              : _reportFrom(
+                  monthBookings,
+                  span.byBooking,
+                  span.roots,
+                  span.known,
+                ),
+        ),
+      );
+      cursor = DateTime(cursor.year, cursor.month + 1);
+    }
+    return points;
+  }
+
+  /// The span `[fromMonth … toMonth]` rolled up **once**, as a single report.
+  ///
+  /// Not the twelve monthly trees folded together: the rollup walk already
+  /// derives every node's `rollupCents`, and folding would be a second place
+  /// for that arithmetic to live and go wrong (ticket 065).
+  Future<MonthlyCategoryReport> computeSpan({
+    required DateTime fromMonth,
+    required DateTime toMonth,
+    String? accountUuid,
+    required ReportDirection direction,
+  }) async {
+    final anchor = DateTime(toMonth.year, toMonth.month);
+    final windowMonths =
+        _monthKey(anchor.year, anchor.month) -
+        _monthKey(fromMonth.year, fromMonth.month) +
+        1;
+    assert(windowMonths > 0);
+    final span = await _load(
+      anchor: anchor,
+      windowMonths: windowMonths,
+      accountUuid: accountUuid,
+      direction: direction,
+    );
+    // A fixed window always has its months, so [_load]'s open-window early
+    // return cannot fire here.
+    return _reportFrom(span!.inScope, span.byBooking, span.roots, span.known);
+  }
+
+  /// Both directions of one span, netted per category and sorted by the
+  /// magnitude of the result.
+  ///
+  /// Runs [computeSpan] once per direction and zips by category — the shape
+  /// [computeResultSeries] already uses for the month series, so the netting
+  /// and the order stay out of the widget (ticket 065).
+  Future<YearCategoryReport> computeCategoryResult({
+    required DateTime fromMonth,
+    required DateTime toMonth,
+    String? accountUuid,
+  }) async {
+    final expenses = await computeSpan(
+      fromMonth: fromMonth,
+      toMonth: toMonth,
+      accountUuid: accountUuid,
+      direction: ReportDirection.expenses,
+    );
+    final income = await computeSpan(
+      fromMonth: fromMonth,
+      toMonth: toMonth,
+      accountUuid: accountUuid,
+      direction: ReportDirection.income,
+    );
+
+    final rows = <CategoryResultRow>[];
+    final seen = <String>{};
+    for (final listed in [...expenses.rows, ...income.rows]) {
+      if (!seen.add(listed.categoryUuid)) continue;
+      final expense = expenses.rowFor(listed.categoryUuid);
+      final earning = income.rowFor(listed.categoryUuid);
+      rows.add(
+        CategoryResultRow(
+          categoryUuid: listed.categoryUuid,
+          name: listed.name,
+          parentCategoryUuid: listed.parentCategoryUuid,
+          ownIncomeCents: earning?.ownCents ?? 0,
+          ownExpenseCents: expense?.ownCents ?? 0,
+          rollupIncomeCents: earning?.rollupCents ?? 0,
+          rollupExpenseCents: expense?.rollupCents ?? 0,
+        ),
+      );
+    }
+
+    if (expenses.uncategorizedCents != 0 || income.uncategorizedCents != 0) {
+      rows.add(
+        CategoryResultRow(
+          categoryUuid: null,
+          name: null,
+          parentCategoryUuid: null,
+          ownIncomeCents: income.uncategorizedCents,
+          ownExpenseCents: expenses.uncategorizedCents,
+          rollupIncomeCents: income.uncategorizedCents,
+          rollupExpenseCents: expenses.uncategorizedCents,
+        ),
+      );
+    }
+
+    rows.sort((a, b) => b.netCents.abs().compareTo(a.netCents.abs()));
+    return YearCategoryReport(rows);
+  }
+
+  /// One load for a whole span: the bookings of one direction, their positions
+  /// and the category tree they roll up into.
+  ///
+  /// `null` means nothing is in scope at all, which only an open window can
+  /// report — a fixed one always has its months, empty or not.
+  Future<_SpanData?> _load({
+    required DateTime anchor,
+    required int? windowMonths,
+    required String? accountUuid,
+    required ReportDirection direction,
+  }) async {
     final afterAnchor = DateTime(anchor.year, anchor.month + 1);
 
     final bookings = <Transaction>[];
@@ -91,7 +223,7 @@ class MonthlyCategoryReportService {
           earliest = booking.bookingDate;
         }
       }
-      if (earliest == null) return const [];
+      if (earliest == null) return null;
       start = DateTime(earliest.year, earliest.month);
     }
 
@@ -114,25 +246,15 @@ class MonthlyCategoryReportService {
     }
 
     final categories = await _categories.findAll(includeArchived: true);
-    final known = {for (final category in categories) category.uuid: category};
-    final roots = buildCategoryTree(categories);
 
-    final points = <MonthlyReportPoint>[];
-    var cursor = start;
-    while (!cursor.isAfter(anchor)) {
-      final monthBookings = byMonth[_monthKey(cursor.year, cursor.month)];
-      points.add(
-        MonthlyReportPoint(
-          year: cursor.year,
-          month: cursor.month,
-          report: monthBookings == null
-              ? MonthlyCategoryReport.empty
-              : _reportFrom(monthBookings, byBooking, roots, known),
-        ),
-      );
-      cursor = DateTime(cursor.year, cursor.month + 1);
-    }
-    return points;
+    return _SpanData(
+      start: start,
+      inScope: inScope,
+      byMonth: byMonth,
+      byBooking: byBooking,
+      roots: buildCategoryTree(categories),
+      known: {for (final category in categories) category.uuid: category},
+    );
   }
 
   /// Income, expenses and their difference for every month of the span, oldest
@@ -264,4 +386,27 @@ class MonthlyCategoryReportService {
       };
 
   static int _monthKey(int year, int month) => year * 12 + month;
+}
+
+/// What one load yields: the span's bookings both as a flat list and bucketed
+/// per month, so a caller can aggregate the whole span at once or month by
+/// month without loading twice.
+class _SpanData {
+  const _SpanData({
+    required this.start,
+    required this.inScope,
+    required this.byMonth,
+    required this.byBooking,
+    required this.roots,
+    required this.known,
+  });
+
+  /// Oldest month of the span — for an open window, the first one with data.
+  final DateTime start;
+
+  final List<Transaction> inScope;
+  final Map<int, List<Transaction>> byMonth;
+  final Map<String, List<LineItem>> byBooking;
+  final List<CategoryNode> roots;
+  final Map<String, Category> known;
 }
