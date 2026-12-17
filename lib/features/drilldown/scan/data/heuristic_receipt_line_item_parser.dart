@@ -102,7 +102,13 @@ class HeuristicReceiptLineItemParser implements ReceiptLineItemParser {
       }
     }
 
-    final budget = positionBudgetCents(printedTotalCents, creditCents);
+    // A photographed receipt has no invoice region below a subtotal, so there is
+    // nothing here that the debit paid for but the printed total left out (061).
+    final budget = positionBudgetCents(
+      printedTotalCents,
+      creditCents,
+      undeliveredCents: 0,
+    );
     final candidates = <LineItemCandidate>[];
     final unreadRows = <String>[];
     for (final row in rows) {

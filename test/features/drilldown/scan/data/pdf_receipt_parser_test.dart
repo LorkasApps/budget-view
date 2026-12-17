@@ -1,6 +1,9 @@
 import 'package:budget_view/features/drilldown/scan/data/pdf_receipt_parser.dart';
 import 'package:budget_view/features/drilldown/scan/data/receipt_pdf_words.dart';
+import 'package:budget_view/features/drilldown/scan/domain/receipt_line_item_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'picnic_pdf_fixture.dart';
 
 const double _height = 8;
 const double _charWidth = 6;
@@ -211,5 +214,76 @@ void main() {
     expect(result.candidates, isEmpty);
     expect(result.printedTotalCents, isNull);
     expect(result.creditCents, 0);
+    expect(result.undeliveredCents, 0);
+  });
+
+  group('a real Picnic invoice (ticket 061)', () {
+    late ReceiptParseResult result;
+
+    setUp(() => result = parseReceiptPdf(picnicInvoiceWords()));
+
+    int sumOfPositions() => result.candidates.fold(
+      0,
+      (sum, candidate) => sum + (candidate.amountCents ?? 0),
+    );
+
+    List<LineItemCandidate> matching(String fragment) {
+      final needle = fragment.toLowerCase();
+      return [
+        for (final candidate in result.candidates)
+          if (candidate.description.toLowerCase().contains(needle)) candidate,
+      ];
+    }
+
+    test('expects Gesamtbetrag + undelivered + credits', () {
+      expect(result.printedTotalCents, 12091);
+      expect(result.creditCents, 39);
+      // The one article below the subtotal: 3,90 €, announced as undelivered.
+      expect(result.undeliveredCents, 390);
+      // 120,91 + 3,90 + 0,39 — the debit the positions belong to, not the
+      // printed total the invoice shows (ADR 0157).
+      expect(result.expectedPositionSumCents, 12520);
+    });
+
+    test('keeps the undelivered article once, as the row the debit paid for', () {
+      // It is printed twice: once bought above the subtotal, once refunded
+      // below it. The terminator removes the lower one.
+      expect(matching('Orangenlimonade'), hasLength(1));
+      expect(matching('Orangenlimonade').single.amountCents, 390);
+      // Nothing from below the subtotal survives: the mail footer's URL
+      // reassembles into an amount, and the deposit credit sits there too.
+      expect(matching('mail.google.com'), isEmpty);
+    });
+
+    test('still reads 14,15 € too much, for reasons ticket 069 owns', () {
+      // 061 fixed the terminator and the checksum. What remains is a different
+      // class of defect in the same document — a price-tag note as its own row
+      // (2,49 €), a `Bündel-Bonus` discount counted as a position (10,36 €) and
+      // blocks split mid-description. Pinned rather than hidden: when 069 lands
+      // this expectation fails and has to be rewritten, which is the point.
+      expect(result.candidates, hasLength(40));
+      expect(sumOfPositions(), 13935);
+      expect(sumOfPositions() - result.expectedPositionSumCents!, 1415);
+    });
+
+    test('counts the charged deposit once, from its printed summary row', () {
+      final deposit = [
+        for (final candidate in result.candidates)
+          if (candidate.amountCents == 489) candidate,
+      ];
+
+      expect(deposit, hasLength(1));
+      expect(deposit.single.description, startsWith('Pfand'));
+      // 4,50 + 0,39 are its breakdown, not positions of their own.
+      expect(matching('Flaschen'), isEmpty);
+      expect(matching('Tüten'), isEmpty);
+    });
+
+    test('keeps Eingereichtes Pfand a credit, never a position', () {
+      // Ticket 043's rule, pinned here because the terminator sits above this
+      // row: losing it would turn a credit into a dropped line in silence.
+      expect(result.creditCents, 39);
+      expect(matching('Eingereichtes'), isEmpty);
+    });
   });
 }

@@ -42,13 +42,30 @@ bool statesReceiptTotal(String label) {
 bool statesReceiptCredit(String label) =>
     _words(label).any((word) => _matchesAny(word, receiptCreditPrefixes));
 
+/// Whether the row states a subtotal, which closes the item list on a document
+/// that prints one (061).
+bool statesReceiptSubtotal(String label) =>
+    _words(label).any((word) => _matchesAny(word, receiptSubtotalPrefixes));
+
 /// What the positions of a receipt have to add up to, or null when it printed no
 /// total.
 ///
-/// Not the printed total itself: a returned deposit is already deducted there,
-/// so the positions sum higher than what was paid.
-int? positionBudgetCents(int? printedTotalCents, int creditCents) =>
-    printedTotalCents == null ? null : printedTotalCents + creditCents;
+/// Not the printed total itself. A returned deposit is already deducted there,
+/// and so is an article the sender refunded without reducing the debit, so the
+/// positions sum higher than what the document prints (ADR 0157).
+///
+/// [undeliveredCents] is required rather than defaulted: a parser that cannot
+/// see undelivered rows has to say so, because passing nothing silently
+/// reinstates the printed total as the checksum and the mismatch would surface
+/// as a false warning on the one document where it matters.
+int? positionBudgetCents(
+  int? printedTotalCents,
+  int creditCents, {
+  required int undeliveredCents,
+}) =>
+    printedTotalCents == null
+        ? null
+        : printedTotalCents + creditCents + undeliveredCents;
 
 /// Nothing on a receipt costs more than the whole receipt.
 ///

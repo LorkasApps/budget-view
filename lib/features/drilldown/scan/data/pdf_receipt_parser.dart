@@ -86,10 +86,38 @@ ReceiptParseResult parseReceiptPdf(List<ReceiptWord> words) {
     }
   }
 
-  final budget = positionBudgetCents(printedTotalCents, creditCents);
+  final itemListEnd = _itemListEnd(rows);
+
+  // Articles the invoice printed below its own subtotal. They are not positions,
+  // but the printed total deducted them while the debit did not, so the checksum
+  // has to add them back (ADR 0157).
+  // Bounded by the reading *without* them. Page furniture reassembles into
+  // amounts — a mail footer's `msg-f:18756854841` reads as 53 million euro — and
+  // feeding those into the budget that is supposed to bound them inflates it
+  // until nothing is implausible any more.
+  final budgetWithoutUndelivered = positionBudgetCents(
+    printedTotalCents,
+    creditCents,
+    undeliveredCents: 0,
+  );
+  var undeliveredCents = 0;
+  for (var i = itemListEnd + 1; i < rows.length; i++) {
+    final amountCents = rows[i].amountCents;
+    if (amountCents == null) continue;
+    if (_isInvoiceFurniture(rows[i].label)) continue;
+    if (exceedsPositionBudget(amountCents, budgetWithoutUndelivered)) continue;
+    undeliveredCents += amountCents;
+  }
+
+  final budget = positionBudgetCents(
+    printedTotalCents,
+    creditCents,
+    undeliveredCents: undeliveredCents,
+  );
   final candidates = <LineItemCandidate>[];
   final unreadRows = <String>[];
-  for (final row in rows) {
+  for (var i = 0; i < rows.length; i++) {
+    final row = rows[i];
     final amountCents = row.amountCents;
     // No amount, no item: address and legal blocks leave here — kept as a
     // diagnostic, so a layout we cannot read does not look like an empty document.
@@ -98,9 +126,9 @@ ReceiptParseResult parseReceiptPdf(List<ReceiptWord> words) {
       continue;
     }
 
-    if (statesReceiptTotal(row.label)) continue;
-    if (statesReceiptCredit(row.label)) continue;
-    if (_skipPrefixes.any(row.label.toLowerCase().startsWith)) continue;
+    // Past the subtotal the basket has ended; what follows is the invoice.
+    if (i > itemListEnd) continue;
+    if (_isInvoiceFurniture(row.label)) continue;
     if (exceedsPositionBudget(amountCents, budget)) continue;
 
     candidates.add(_candidate(row, amountCents));
@@ -110,9 +138,35 @@ ReceiptParseResult parseReceiptPdf(List<ReceiptWord> words) {
     candidates: dropTotalSizedRows(candidates, budget),
     printedTotalCents: printedTotalCents,
     creditCents: creditCents,
+    undeliveredCents: undeliveredCents,
     unreadRows: unreadRows,
   );
 }
+
+/// Index of the last row that still belongs to the item list.
+///
+/// A printed subtotal closes the basket: everything below it is invoice —
+/// deposit credits, undelivered products, the total, the taxes. The rule is
+/// positional rather than a skip vocabulary on purpose, because 055 showed a
+/// misspelled label defeats a word list, and the rows below a subtotal are
+/// worded differently by every sender.
+///
+/// The last subtotal wins, so a document printing one per section (062) ends at
+/// the final one rather than at the first.
+int _itemListEnd(List<_Row> rows) {
+  var end = rows.length;
+  for (var i = 0; i < rows.length; i++) {
+    if (statesReceiptSubtotal(rows[i].label)) end = i;
+  }
+  return end;
+}
+
+/// Whether the row states something about the document rather than about an
+/// article: its total, a credit, a tax line, a deposit breakdown.
+bool _isInvoiceFurniture(String label) =>
+    statesReceiptTotal(label) ||
+    statesReceiptCredit(label) ||
+    _skipPrefixes.any(label.toLowerCase().startsWith);
 
 /// Groups words into item blocks, page by page, top to bottom.
 List<List<ReceiptWord>> _blocks(List<ReceiptWord> words, double tolerance) {

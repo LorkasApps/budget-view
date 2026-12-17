@@ -102,6 +102,7 @@ class ReceiptParseResult {
     required this.candidates,
     this.printedTotalCents,
     this.creditCents = 0,
+    this.undeliveredCents = 0,
     this.unreadRows = const [],
   });
 
@@ -122,10 +123,20 @@ class ReceiptParseResult {
   /// this is subtracted.
   final int creditCents;
 
+  /// Sum of the articles printed below the row that closes the item list — on a
+  /// Picnic invoice, the products announced as not delivered.
+  ///
+  /// Not positions, because the basket ended above them, but the printed total
+  /// deducted them while the payment did not: the sender charges the full order
+  /// and refunds the article as its own transaction. The positions therefore
+  /// reconcile only once these are added back (ADR 0157).
+  final int undeliveredCents;
+
   /// What the positions have to add up to for the reading to be trusted, or null
   /// when the document printed no total.
-  int? get expectedPositionSumCents =>
-      printedTotalCents == null ? null : printedTotalCents! + creditCents;
+  int? get expectedPositionSumCents => printedTotalCents == null
+      ? null
+      : printedTotalCents! + creditCents + undeliveredCents;
 }
 
 abstract interface class ReceiptLineItemParser {

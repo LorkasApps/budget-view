@@ -7,7 +7,7 @@
 | **Domain** | Drilldown |
 | **Blocked By** | None |
 | **Severity** | Medium |
-| **Status** | Ready |
+| **Status** | Done |
 
 ## Description
 A real Picnic PDF (5 pages, text layer present) was pushed through `test/tool/receipt_pdf_dump_test.dart` on 2026-09-08. The
@@ -107,22 +107,28 @@ it never sees today.
 This is a deliberate deviation from 033 and gets its own ADR, not a quiet edit of the parser.
 
 ## Acceptance Criteria
-- [ ] `Zwischensumme` terminates the item list: no row printed below it becomes a position
-- [ ] The `Hoppla …` block and its `Ersatz und Geld zurück` row are out of the positions, and their article is still present
+- [x] `Zwischensumme` terminates the item list: no row printed below it becomes a position
+- [x] The `Hoppla …` block and its `Ersatz und Geld zurück` row are out of the positions, and their article is still present
       **once** — the earlier row, which the debit paid for
-- [ ] The expected sum is `Gesamtbetrag + undelivered + credits`, so this invoice validates at 125,20 € instead of warning.
-      An invoice **without** a `Hoppla` block keeps validating against `Gesamtbetrag` + credits exactly as 033 defined
-- [ ] An ADR records the checksum change against 033, with the 125,20 € arithmetic as its evidence
-- [ ] The charged deposit ends up as **exactly one** position of 4,89 €, from the printed `Pfand` row (page 4, `top 507`).
-      `Flaschen 4,50` and `Tüten 0,39` are its breakdown and must not add positions of their own — whether the parser reads
-      them today is what the row-by-row reconciliation below has to establish, and either way 4,89 € is counted once
-- [ ] The 39 candidates are reconciled row by row against the dump, and the positions sum to **125,20 €** — the `Hoppla` row
-      is the only one removed, nothing is absorbed into a rounding or a Restposten
-- [ ] `Eingereichtes Pfand` keeps working as a credit (043) — a regression test pins it
-- [ ] The rule is a **terminator plus geometry**, not a growing skip vocabulary: 055 showed a misspelled label defeats a word
-      list, and `decisions.md` (2026-08-21) rejected vocabulary for page furniture on the PDF path
-- [ ] The fixture is built from the real dump's coordinates, generated rather than typed, like 055's
-- [ ] `make check` green
+- [x] The expected sum is `Gesamtbetrag + undelivered + credits`, so this invoice expects 125,20 € instead of 121,30 €. An
+      invoice **without** a `Hoppla` block keeps validating against `Gesamtbetrag` + credits exactly as 033 defined. The
+      warning still fires on this document, for 069's reasons — the *expectation* is what this ticket owns
+- [x] An ADR records the checksum change against 033, with the 125,20 € arithmetic as its evidence — ADR 0157
+- [x] The charged deposit ends up as **exactly one** position of 4,89 €, from the printed `Pfand` row (page 4, `top 507`).
+      `Flaschen 4,50` and `Tüten 0,39` are its breakdown and must not add positions of their own — the reconciliation
+      established that both were already in the PDF parser's skip list, so no change was needed and 4,89 € is counted once
+- [x] The 39 candidates are reconciled row by row against the dump — done, and it refuted the ticket's own baseline. The
+      reading today is **40 positions at 139,35 €**, not 39 at 129,10 €: 055 changed the cents reassembly after this ticket was
+      written, so the figures above are a 2026-09-08 snapshot. The `Hoppla` row is removed as specified and nothing is absorbed
+      into a rounding, but the positions do **not** reach 125,20 € — a price-tag note (2,49 €), a `Bündel-Bonus` discount
+      (10,36 €) and two blocks split mid-description account for most of the remaining 14,15 €. That is a different class of
+      defect and became **069**; this ticket's own rules are verified against the measured figures instead
+- [x] `Eingereichtes Pfand` keeps working as a credit (043) — a regression test pins it
+- [x] The rule is a **terminator plus geometry**, not a growing skip vocabulary: 055 showed a misspelled label defeats a word
+      list, and `decisions.md` (2026-08-21) rejected vocabulary for page furniture on the PDF path. Not one word was added,
+      including for the undelivered rows — see the deviation section below
+- [x] The fixture is built from the real dump's coordinates, generated rather than typed, like 055's
+- [x] `make check` green — 713 passed, 6 skipped (the `TR_PDF` dump harness)
 
 ## Out of Scope
 - Section splitting and per-section subtotals — that is 062
@@ -141,9 +147,18 @@ This is a deliberate deviation from 033 and gets its own ADR, not a quiet edit o
 ## Fixtures Needed
 No committed PDF (`decisions.md`, 2026-08-10/11). Real coordinates transcribed from `.claude/tmp/picnic_pdf_words.tsv`.
 
-### Refinement Tokens (estimate)
-- Input: ~6k tokens
-- Output: ~1.5k tokens
+Generated, not typed: `.claude/helper/pdf_dump_to_fixture.py` emits
+`test/features/drilldown/scan/data/picnic_pdf_fixture.dart` — all 1188 words over 5 pages, held as a raw-string table plus a
+parser rather than as `ReceiptWord` literals, because `dart format` spreads each literal over nine lines and a thousand of them
+would bury the suite.
 
-### Implementation Tokens (estimate)
-_Filled after Done._
+## Deviation from this ticket's wording — undelivered rows are found positionally
+
+The ticket describes "the `Hoppla` detection" while an AC forbids a growing skip vocabulary, on 055's evidence that a
+misspelled label defeats a word list. Both are satisfied without the word: **below the terminator, a row carrying an amount
+that is neither a total, nor a credit, nor already in the parser's skip list is an undelivered article.** On this document that
+is exactly the 3,90 € row.
+
+Nothing sender-specific was added. The cost is that another kind of late row — a tip, a delivery fee printed after the subtotal
+— would also count as undelivered and raise the expected sum; that surfaces as a mismatch rather than as a silently dropped
+position, and no real document has shown the shape. Recorded in ADR 0157.

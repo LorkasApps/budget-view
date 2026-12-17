@@ -157,3 +157,27 @@ Not called by hand — this is the `PreToolUse` hook wired in `.claude/settings.
     PASS: 16 cases
 
 **Exit codes:** `0` always for hook calls (a guard that crashes must not block the tool); `--self-test` returns `1` on a failed case.
+
+## `pdf_dump_to_fixture.py`
+
+Turn a receipt-PDF word dump into a Dart test fixture. The dump under `.claude/tmp/` is gitignored and no PDF is ever committed (`decisions.md`, 2026-08-10/11), so the generated Dart file is the artifact that keeps a real layout testable.
+
+**Usage:** `./.claude/helper/pdf_dump_to_fixture.py <dump> --name NAME --out PATH`
+
+**Args:**
+- `dump` (required) — tab-separated word dump, columns `page left top width height text`; a header row is detected and skipped
+- `--name` (required) — Dart identifier stem. `--name picnicInvoice` emits `picnicInvoiceDump` and `picnicInvoiceWords()`
+- `--out` (required) — Dart file to write, overwritten in place
+
+**Output:** the Dart file, plus one tab-separated progress line on stderr: `<path>\t<N> words\t<P> pages`.
+
+Coordinates are emitted as a raw-string table with a six-line parser rather than as `ReceiptWord` literals: `dart format` spreads each literal over nine lines, so a 1188-word dump would be a 9500-line file instead of a 1200-line one. The raw string is also format-stable, so `pre-commit`'s `format-check` never rewrites it.
+
+**Example:**
+
+    $ ./.claude/helper/pdf_dump_to_fixture.py .claude/tmp/picnic_pdf_words.tsv \
+        --name picnicInvoice \
+        --out test/features/drilldown/scan/data/picnic_pdf_fixture.dart
+    test/features/drilldown/scan/data/picnic_pdf_fixture.dart	1188 words	5 pages
+
+**Exit codes:** `0` OK, `1` dump missing, malformed column count, unparseable coordinate, or content holding `'''` (which cannot go in a raw string).

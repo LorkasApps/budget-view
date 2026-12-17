@@ -265,6 +265,23 @@ list stays local (`du sparst`, `tüten`, `flaschen`, `lieferadresse`, `kundenser
 plus totals and taxes) — a Picnic deposit breakdown is page furniture in a PDF invoice
 while the same words can be bought goods elsewhere. Rows without an amount are dropped.
 
+**Item-list terminator and undelivered rows (061, ADR 0157).** A printed subtotal closes
+the basket: `_itemListEnd` takes the index of the **last** `zwischensumme` row in document
+order, and nothing past it becomes a position. Below it, a row carrying an amount that is
+neither total, credit nor skip-listed counts as an **undelivered article** — the sender
+refunds it separately, so the printed total is lower than the debit. Both rules are
+positional; no sender word was added, because a misspelled label defeats a word list (055).
+
+The undelivered sum is bounded by the budget computed *without* it. Page furniture
+reassembles into amounts — a mail footer's `msg-f:18756854841` reads as 53 million euro —
+and feeding that into the budget meant to bound it inflates the budget until nothing is
+implausible.
+
+**Expected position sum.** `printedTotal + credits + undelivered`, not the printed total.
+`positionBudgetCents` takes `undeliveredCents` as a **required** argument so a parser
+without an invoice region has to state zero rather than silently restore the old rule; the
+OCR parser passes zero.
+
 **Quantity and unit price.** A leftmost column number is the quantity (one fragment in its own
 column at left edge). `unitPriceCents` derived only if `amountCents / quantity` lands within
 a cent.
