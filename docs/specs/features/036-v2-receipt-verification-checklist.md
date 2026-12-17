@@ -8,7 +8,7 @@
 | **Blocked By** | 034, 035, 033, 037, 060, 061, 062 |
 | **Severity** | Medium |
 | **Effort** | L |
-| **Status** | Draft |
+| **Status** | Ready |
 
 ## Description
 Split out of ticket 028. The receipt area failed hard enough during the milestone-1 pass that walking the rest of its
@@ -22,6 +22,19 @@ no test can judge whether a parsed invoice actually matches the paper.
 
 Same rules as 028: this ticket produces findings, not code. Every deviation becomes its own Bug ticket referencing this
 one, observations are noted inline behind the check, and `Done` means the pass happened — not that the app is clean.
+
+### Scope boundary against 060, 061 and 062
+Those three were refined before this ticket, so the cut is drawn explicitly:
+
+| Ticket | Owns | 036 owns |
+|--------|------|----------|
+| 060 | The `tileColor` fix and the widget test asserting it | The painted ink splash, which no widget test can see |
+| 061 | The `Zwischensumme` terminator, the undelivered row, the single 4,89 € deposit, the 125,20 € arithmetic — all pinned by a generated fixture | Nothing. A device adds no signal a fixture does not already give |
+| 062 | The section split, the picker's behaviour, the label rule — unit- and widget-tested | The picker on a real screen: tap targets, label overflow, and that the one-row section really opens with one row |
+
+The rule this sets for future blockers: 036 takes a check only when the test VM structurally cannot
+run it. Anything a fixture or a widget test can pin stays with the ticket that introduced it, which
+is why the blocker list stops growing here.
 
 ## Risk if ignored
 The scan pipeline is the only place in the app where data is *derived* rather than entered or imported, so it is the only
@@ -69,7 +82,27 @@ and at least two PDF invoices from different senders.
 - [ ] Confirm writes one `ImportedSource` row whose kind and label read correctly in the import history — the enum
       question of 033 becomes visible exactly here
 - [ ] Re-picking the same PDF triggers the doc-hash warning with wording that fits a receipt, not a bank statement
-- [ ] Total-as-checksum, if 035 implemented it: a manipulated or misparsed invoice is flagged rather than accepted
+- [ ] Checksum behaviour as **061** defines it, not as 035 left it: an invoice carrying a `Hoppla`
+      block validates against `Gesamtbetrag + undelivered + credits`, one without it against
+      `Gesamtbetrag + credits` (033). A misparsed invoice is flagged rather than accepted, and a
+      per-section sum is never used as the checksum — 062 settled that the global deposit makes it a
+      hint only
+
+### What only a device can see (060, 062)
+Both blockers are otherwise pinned offline, so this section holds exactly the part a test VM cannot
+observe — a painted ink effect and a real tap target. 061 contributes nothing here: it is validated
+by a fixture generated from the real dump, and a device would tell us less than `make check` does.
+
+- [ ] An ambiguous candidate row is tinted **and** shows an ink splash when tapped — the half of
+      060's AC 1 that no widget test can assert, since a splash is painted rather than a property
+- [ ] A Picnic PDF with two sections opens `Welcher Teil der Lieferung?` listing both `Bestellnr`
+      values with their row count and summed `Zwischensumme`
+- [ ] Neither picker label overflows on a real screen — the suggestion-marker row already overflowed
+      once (`errors.md`), and a `Bestellnr` plus an amount is a wider line than that was
+- [ ] Picking the one-row section opens the review with that single row, not with all 47
+- [ ] A single-section PDF shows no picker at all and reaches the review directly
+- [ ] A headingless leading section, if one ever appears, is labelled `Ursprüngliche Bestellung` —
+      note it as a finding either way, since no dumped document has shown one
 
 ### Category suggestions, moved from 028 (014)
 Held back because these checks measure how well the loop *learns*, and the correction path of 037 changes what a user
@@ -93,6 +126,3 @@ unlike OCR, *is* unit-testable, so a finding here should usually become a test r
 
 ## Fixtures Needed
 No — real receipts and real invoices, both kept out of git.
-
-## Token Usage
-_Filled after Done._

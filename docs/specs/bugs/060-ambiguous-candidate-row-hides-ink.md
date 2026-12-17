@@ -7,7 +7,7 @@
 | **Domain** | Drilldown |
 | **Blocked By** | None |
 | **Severity** | Low |
-| **Status** | Draft |
+| **Status** | Ready |
 
 ## Description
 Opening the scan review with at least one ambiguous candidate throws a framework
@@ -46,11 +46,14 @@ swallowed splash but no error.
 None needed — the screen works.
 
 ## Since When
-Unknown, and worth a moment when fixing. The code is older than the current
-toolchain (Flutter 3.44.4), and this assertion is a relatively recent framework
-addition, so the likelihood is that a Flutter upgrade started reporting a
-long-standing pattern rather than that a change introduced it. `git log` on
-`scan_review_screen.dart` against the Flutter bump would settle it.
+2026-08-17, commit `3223455` (ticket 018) — the commit that first wrote
+`_CandidateRow`. `git log -S'tertiaryContainer'` on `scan_review_screen.dart`
+returns that one commit and nothing since, so the tinted `Container` is original
+to the row and no later change introduced it. The assertion only started being
+read when ticket 055 put a person in front of that console.
+
+Not a regression, which is why severity stays Low: the screen has shipped this
+way since V1.
 
 ## Cause
 `_CandidateRow` (`lib/features/drilldown/scan/presentation/scan_review_screen.dart`,
@@ -66,10 +69,11 @@ return Container(
 A `Container` with a colour and no other decoration compiles to a `ColoredBox`,
 which sits between the `ListTile` and the `Material` it paints its ink on.
 
-## Proposed fix, to confirm during refinement
-`ListTile` already owns this: `tileColor` paints through the Material ancestor
-instead of over it. Dropping the `Container` and moving the colour onto the tile
-removes both the assertion and one widget from the tree:
+## Fix
+Confirmed during refinement. `ListTile` already owns this: `tileColor` paints
+through the Material ancestor instead of over it. Dropping the `Container` and
+moving the colour onto the tile removes both the assertion and one widget from
+the tree:
 
 ```dart
 return ListTile(
@@ -82,22 +86,40 @@ The alternative the framework message suggests — wrapping the tile in its own
 `Material` — adds a widget to keep a `Container` that was never needed.
 
 ## Acceptance Criteria
-- [ ] An ambiguous candidate row is still tinted, and tapping it shows an ink splash
-- [ ] No framework assertion when the review opens with one or more ambiguous rows
-- [ ] A non-ambiguous row is unchanged
+- [ ] `_CandidateRow` returns a `ListTile` with no `Container` wrapper
+- [ ] An ambiguous row's `ListTile.tileColor` is `theme.colorScheme.tertiaryContainer`
+- [ ] A non-ambiguous row's `ListTile.tileColor` is `null`
+- [ ] Rendering a review with at least one ambiguous row raises no framework
+      assertion — `testWidgets` fails on a reported `FlutterError`, so this is
+      covered by the test above existing at all, not by a separate check
 - [ ] `make check` green
 
+The ink splash is **not** an AC here. A splash is painted, not a widget property,
+so no widget test can see it; and once the fill moves to `tileColor` the splash
+and the fill share one `Material`, which is the whole point of the fix. The visual
+confirmation is one line on 036, which already blocks on this ticket:
+`an ambiguous row inks on tap`. 060 reaches `Done` on `make check` alone.
+
 ## Affected Tests
+`test/features/drilldown/scan/presentation/scan_review_screen_test.dart`.
+
 The gap that let this through: no widget test renders a `_CandidateRow` whose
 `parseState` is `ambiguous`, or the assertion would have failed the suite rather
 than waiting for a device. A test that renders one is the actual regression guard
 here — more valuable than the fix.
 
+New group, following the file's `group('<thing> (ticket NNN)')` convention:
+
+```dart
+group('an ambiguous row (ticket 060)', () {
+  testWidgets('is tinted through tileColor, not a Container', ...);
+  testWidgets('leaves a read row untinted', ...);
+});
+```
+
+Find the tile with `find.byType(ListTile)` and read `tileColor` off the widget;
+asserting on `find.byType(Container)` would be brittle, since the surrounding
+layout is free to use one.
+
 ## Fixtures Needed
 No. One ambiguous candidate built inline.
-
-### Refinement Tokens (estimate)
-_Filled when it reaches Ready._
-
-### Implementation Tokens (estimate)
-_Filled after Done._
