@@ -347,4 +347,27 @@ void main() {
       expect(result!.single.categorySuggested, isFalse);
     });
   });
+
+  group('an ambiguous row (ticket 060)', () {
+    LineItemCandidate ambiguous() => LineItemCandidate(
+          amountCents: 199,
+          parseState: LineItemParseState.ambiguous,
+        );
+
+    testWidgets('is tinted through tileColor, not a Container', (tester) async {
+      await _openReview(tester, candidates: [ambiguous()]);
+
+      // Rendering it at all is half the point: the wrapper this replaced
+      // tripped an assertion per row, which fails a testWidgets outright.
+      final tile = tester.widget<ListTile>(find.byType(ListTile));
+      final theme = Theme.of(tester.element(find.byType(ListTile)));
+      expect(tile.tileColor, theme.colorScheme.tertiaryContainer);
+    });
+
+    testWidgets('leaves a read row untinted', (tester) async {
+      await _openReview(tester, candidates: [defaultCandidates().first]);
+
+      expect(tester.widget<ListTile>(find.byType(ListTile)).tileColor, isNull);
+    });
+  });
 }

@@ -347,80 +347,80 @@ class _CandidateRow extends StatelessWidget {
     final ambiguous = candidate.parseState == LineItemParseState.ambiguous;
     final quantityLine = _quantityLine;
 
-    return Container(
-      color: ambiguous ? theme.colorScheme.tertiaryContainer : null,
-      child: ListTile(
-        leading: Checkbox(
-          // A row the repository would reject cannot be included until the
-          // user completes it.
-          onChanged: candidate.isSavable
-              ? (value) => onToggle(value ?? false)
-              : null,
-          value: candidate.includeInSave && candidate.isSavable,
-        ),
-        title: Text(
-          candidate.description.isEmpty
-              ? 'Ohne Beschreibung'
-              : candidate.description,
-        ),
-        subtitle: Row(
-          children: [
-            if (ambiguous)
-              Text('Beschreibung fehlt', style: theme.textTheme.bodySmall)
-            else ...[
-              if (candidate.categoryUuid != null)
-                CategoryChip(categoryUuid: candidate.categoryUuid),
-              // Rendered whenever rules exist for this article, not only when one
-              // of them filled the row: a tie fills nothing (ADR 0154), and the
-              // marker is then the only way to reach the alternatives at all.
-              // The count appears only when the row wears one of them.
-              if (suggestions.isNotEmpty) ...[
-                const SizedBox(width: 4),
-                InkWell(
-                  onTap: suggestions.length > 1 ? onShowAlternatives : null,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.auto_awesome_outlined,
-                        size: 14,
-                        color: theme.colorScheme.tertiary,
-                      ),
-                      if (candidate.categorySuggested)
-                        Text(
-                          '$_hitCount×',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.tertiary,
-                          ),
+    // tileColor, not a wrapping Container: ListTile paints its fill and its
+    // ink on the nearest Material ancestor, which a coloured box would hide.
+    return ListTile(
+      tileColor: ambiguous ? theme.colorScheme.tertiaryContainer : null,
+      leading: Checkbox(
+        // A row the repository would reject cannot be included until the
+        // user completes it.
+        onChanged: candidate.isSavable
+            ? (value) => onToggle(value ?? false)
+            : null,
+        value: candidate.includeInSave && candidate.isSavable,
+      ),
+      title: Text(
+        candidate.description.isEmpty
+            ? 'Ohne Beschreibung'
+            : candidate.description,
+      ),
+      subtitle: Row(
+        children: [
+          if (ambiguous)
+            Text('Beschreibung fehlt', style: theme.textTheme.bodySmall)
+          else ...[
+            if (candidate.categoryUuid != null)
+              CategoryChip(categoryUuid: candidate.categoryUuid),
+            // Rendered whenever rules exist for this article, not only when one
+            // of them filled the row: a tie fills nothing (ADR 0154), and the
+            // marker is then the only way to reach the alternatives at all.
+            // The count appears only when the row wears one of them.
+            if (suggestions.isNotEmpty) ...[
+              const SizedBox(width: 4),
+              InkWell(
+                onTap: suggestions.length > 1 ? onShowAlternatives : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.auto_awesome_outlined,
+                      size: 14,
+                      color: theme.colorScheme.tertiary,
+                    ),
+                    if (candidate.categorySuggested)
+                      Text(
+                        '$_hitCount×',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.tertiary,
                         ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-            if (quantityLine != null)
-              Flexible(
-                child: Text(
-                  ' · $quantityLine',
-                  overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
                 ),
               ),
+            ],
           ],
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (candidate.amountCents != null)
-              Text(formatCentsEur(candidate.amountCents!)),
-            IconButton(
-              tooltip: 'Zeile entfernen',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: onDelete,
+          if (quantityLine != null)
+            Flexible(
+              child: Text(
+                ' · $quantityLine',
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ],
-        ),
-        onTap: onTap,
+        ],
       ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (candidate.amountCents != null)
+            Text(formatCentsEur(candidate.amountCents!)),
+          IconButton(
+            tooltip: 'Zeile entfernen',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: onDelete,
+          ),
+        ],
+      ),
+      onTap: onTap,
     );
   }
 }

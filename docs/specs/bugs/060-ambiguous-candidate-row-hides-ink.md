@@ -7,7 +7,7 @@
 | **Domain** | Drilldown |
 | **Blocked By** | None |
 | **Severity** | Low |
-| **Status** | Ready |
+| **Status** | Done |
 
 ## Description
 Opening the scan review with at least one ambiguous candidate throws a framework
@@ -86,13 +86,14 @@ The alternative the framework message suggests — wrapping the tile in its own
 `Material` — adds a widget to keep a `Container` that was never needed.
 
 ## Acceptance Criteria
-- [ ] `_CandidateRow` returns a `ListTile` with no `Container` wrapper
-- [ ] An ambiguous row's `ListTile.tileColor` is `theme.colorScheme.tertiaryContainer`
-- [ ] A non-ambiguous row's `ListTile.tileColor` is `null`
-- [ ] Rendering a review with at least one ambiguous row raises no framework
+- [x] `_CandidateRow` returns a `ListTile` with no `Container` wrapper
+- [x] An ambiguous row's `ListTile.tileColor` is `theme.colorScheme.tertiaryContainer`
+- [x] A non-ambiguous row's `ListTile.tileColor` is `null`
+- [x] Rendering a review with at least one ambiguous row raises no framework
       assertion — `testWidgets` fails on a reported `FlutterError`, so this is
       covered by the test above existing at all, not by a separate check
-- [ ] `make check` green
+- [x] `make check` green — 708 passed, 6 skipped (the `TR_PDF` dump harness,
+      which skips without the env var)
 
 The ink splash is **not** an AC here. A splash is painted, not a widget property,
 so no widget test can see it; and once the fill moves to `tileColor` the splash

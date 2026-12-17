@@ -312,7 +312,9 @@ debug-only dump would be missing from exactly the release build where that happe
 
 **Row states and rendering.**
 - `ok`: plain `ListTile` — description, category chip once set, amount, quantity line
-- `ambiguous`: same layout on a `tertiaryContainer` background, subtitle "Beschreibung fehlt"
+- `ambiguous`: same layout tinted `tertiaryContainer` via `ListTile.tileColor`, subtitle
+  "Beschreibung fehlt". The tint has to stay on `tileColor` — a coloured wrapper sits between
+  the tile and its `Material` and hides both the fill and the ink splash (060)
 
 **Article suggestions (056).** A row whose description carries an unambiguous rule arrives
 pre-filled and wears `Icons.auto_awesome_outlined` + `<hitCount>×` beside the chip; tapping
